@@ -1,19 +1,46 @@
 {
   "name": "jda",
-  "version": "0.4.0",
-  "description": "JSData is a lightweight JData annotation encoder and decoder for JavaScript and NodeJS",
-  "main": "jdata.js",
-  "directories": {
-    "test": "test"
+  "version": "1.0.0",
+  "description": "JData annotations for JavaScript in browsers and Node.js: typed, N-D, complex and sparse arrays, compressed arrays (zlib, gzip, lz4), special matrices, chunks, maps, tables, byte streams; with bjd for BJData",
+  "main": "dist/jdata.cjs",
+  "module": "dist/jdata.mjs",
+  "types": "dist/types/index.d.ts",
+  "unpkg": "dist/jdata.min.js",
+  "jsdelivr": "dist/jdata.min.js",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/jdata.mjs",
+      "require": "./dist/jdata.cjs"
+    },
+    "./jdata.js": "./jdata.js",
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
   },
-  "dependencies": {
-    "atob": "^2.1.2",
-    "btoa": "^1.2.1",
-    "numjs": "^0.16.1",
-    "pako": "^2.1.0"
+  "files": [
+    "dist",
+    "src",
+    "jdata.js",
+    "README.md",
+    "LICENSE",
+    "AUTHORS.txt"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=12"
   },
   "scripts": {
-    "test": "tape test/*.js"
+    "build": "node build.js",
+    "test": "node test/run.js",
+    "prepublishOnly": "node build.js && node test/run.js"
+  },
+  "peerDependenciesMeta": {
+    "bjd": {
+      "optional": true
+    }
+  },
+  "peerDependencies": {
+    "bjd": ">=1.0.0"
   },
   "repository": {
     "type": "git",
@@ -24,8 +51,13 @@
   "bugs": {
     "url": "https://github.com/NeuroJSON/jsdata/issues"
   },
-  "homepage": "https://neurojson.org",
-  "devDependencies": {},
+  "homepage": "https://neurojson.org/jdata",
+  "devDependencies": {
+    "@types/pako": "^2.0.3",
+    "esbuild": "^0.17.19",
+    "pako": "^2.1.0",
+    "typescript": "^4.9.5"
+  },
   "keywords": [
     "JSON",
     "JData",
@@ -44,6 +76,10 @@
     "JNIfTI",
     "JSNIRF",
     "BJD",
-    "UBJ"
+    "UBJ",
+    "ndarray",
+    "typed array",
+    "compression",
+    "browser"
   ]
 }

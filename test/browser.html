@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>jda browser test</title></head>
+<body><pre id="out">running</pre>
+<!-- as NeuroJSON.io loads them: numjs, bjd and jda as scripts (pako is built into jdata.min.js) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/numjs/0.16.0/numjs.min.js"></script>
+<script src="../../js-bjdata/dist/bjdata.min.js"></script>
+<script src="../dist/jdata.min.js"></script>
+<script type="module">
+import * as jdm from '../dist/jdata.mjs';
+const out = [];
+const check = (name, ok) => out.push((ok ? 'ok   ' : 'FAIL ') + name);
+try {
+    check('globals', typeof jdata === 'function' && typeof bjdata.loadb === 'function' && typeof jdata.parse === 'function');
+    const vol = new jdata.NDArray(Float32Array.from({ length: 24 }, (_, k) => k), [2, 3, 4]);
+    for (const c of [undefined, 'zlib', 'gzip', 'lz4']) {
+        const t = jdata.parse(jdata.stringify({ vol }, { compression: c }), { ndarray: 'ndarray' });
+        check('json ' + c, t.vol.get(1, 2, 3) === 23);
+        // the NeuroJSON.io path: bjdata.decode(buffer)[0], then new jdata(x, {base64: false}).decode().data
+        const bytes = jdata.savebj({ NIFTIData: vol }, { compression: c, bjd: bjdata });
+        const raw = bjdata.decode(bytes)[0];
+        const d = new jdata(raw, { base64: false }).decode().data;
+        check('bjd ' + c + ' as numjs', typeof nj !== 'undefined' ? d.NIFTIData instanceof nj.NdArray && d.NIFTIData.get(1, 2, 3) === 23 && d.NIFTIData.selection.data instanceof Float32Array : d.NIFTIData.get(1, 2, 3) === 23);
+    }
+    const s = jdm.stringify({ a: new Map([[1, 2]]), n: NaN }, {});
+    check('esm', jdm.parse(s).a.get(1) === 2 && Number.isNaN(jdm.parse(s).n));
+    const col = jdata.decode({ _ArrayType_: 'uint8', _ArraySize_: [2, 3], _ArrayOrder_: 'c', _ArrayData_: [1, 4, 2, 5, 3, 6] }, { ndarray: 'nested' });
+    check('column-major', JSON.stringify(col) === '[[1,2,3],[4,5,6]]');
+    check('numjs loaded', typeof nj !== 'undefined');
+} catch (e) {
+    out.push('FAIL exception ' + e.stack);
+}
+document.getElementById('out').textContent = out.join('\n') + '\nDONE';
+</script></body></html>

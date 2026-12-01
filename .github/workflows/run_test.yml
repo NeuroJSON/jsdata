@@ -1,0 +1,69 @@
+name: Test JData
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        node-version: [ "12", "14", "16", "18", "20", "22" ]
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out bjd (for the BJData tests)
+        uses: actions/checkout@v4
+        with:
+          repository: NeuroJSON/js-bjdata
+          path: bjd-src
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Build bjd
+        run: |
+          cd bjd-src
+          npm ci
+          npm run build
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Unit tests
+        run: BJD=bjd-src/dist/bjdata.cjs npm test
+      - name: Install the packed package as users do, then load it
+        run: |
+          npm pack
+          mkdir "$RUNNER_TEMP/user" && cd "$RUNNER_TEMP/user"
+          npm init -y > /dev/null
+          npm install "$GITHUB_WORKSPACE"/jda-*.tgz
+          node -e "const jd = require('jda'); const v = new Float32Array(300000).map((x, i) => Math.sin(i)); jd.parseAsync(jd.stringify({v}, {compression: 'zlib'})).then((r) => { if (r.v.data[12345] !== v[12345] || r.v.shape[0] !== 300000) process.exit(1); console.log('jda', jd.version, 'ok'); })"
+
+  deploy:
+    runs-on: ubuntu-22.04
+    needs: test
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          registry-url: "https://registry.npmjs.org"
+      - name: Install dependencies and build
+        run: |
+          npm ci
+          npm run build
+      - name: Check If the Version Exists on npm
+        id: perform_npm_upload_check
+        shell: bash
+        run: |
+          $GITHUB_WORKSPACE/.github/check-npm-upload.sh
+      - name: Upload package to npm
+        if: ${{ github.actor == 'fangq' && steps.perform_npm_upload_check.outputs.perform_npm_upload == 1 && github.event_name != 'pull_request' }}
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
