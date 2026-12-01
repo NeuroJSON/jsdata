@@ -51,8 +51,10 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
+      - name: Update npm (trusted publishing needs npm 11.5.1 or later)
+        run: npm install -g npm@latest
       - name: Install dependencies and build
         run: |
           npm ci
@@ -62,8 +64,6 @@ jobs:
         shell: bash
         run: |
           $GITHUB_WORKSPACE/.github/check-npm-upload.sh
-      - name: Upload package to npm
+      - name: Upload package to npm (trusted publishing through OIDC, no token; with provenance)
         if: ${{ github.actor == 'fangq' && steps.perform_npm_upload_check.outputs.perform_npm_upload == 1 && github.event_name != 'pull_request' }}
-        run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
