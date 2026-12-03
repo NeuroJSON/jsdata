@@ -1,6 +1,7 @@
 /**
  * Compression codecs of JData arrays (_ArrayZipType_): zlib and gzip (Node's zlib, or pako),
- * lz4/lz4hc (raw LZ4 blocks, as zmat writes them; built in), base64, and any codec registered
+ * lz4/lz4hc (raw LZ4 blocks, as zmat writes them; built in), labelac and slabelac (label arrays;
+ * built in, experimental), base64, and any codec registered
  * with registerCodec (lzma, zstd, blosc2, ... from other libraries); byte shuffling.
  *
  * Copyright (c) 2019-2026 Qianqian Fang <q.fang at neu.edu>. BSD 3-clause license.
@@ -8,6 +9,7 @@
 
 import * as pako from 'pako';
 import { nodeZlibModule } from './zlibmt';
+import { labelacEncode, labelacDecode, slabelacEncode, slabelacDecode } from './labelac';
 
 export interface Codec {
     /** compress bytes; opts: {level, ...} */
@@ -400,8 +402,18 @@ const CODECS: { [name: string]: Codec } = {
     gzip: GZIP_CODEC,
     lz4: { encode: (b) => lz4Encode(b), decode: (b, size) => lz4Decode(b, size) },
     lz4hc: { encode: (b) => lz4Encode(b), decode: (b, size) => lz4Decode(b, size) },
-    base64: BASE64
+    base64: BASE64,
+    // (label arrays: opts.es the element size, opts.nx and opts.ny the two fastest dimensions)
+    labelac: { encode: (b, o) => labelacEncode(b, (o && o.es) || 1, (o && o.nx) || 0, (o && o.ny) || 1), decode: (b) => labelacDecode(b) },
+    slabelac: { encode: (b, o) => slabelacEncode(b, (o && o.es) || 1, (o && o.nx) || 0, (o && o.ny) || 1), decode: (b) => slabelacDecode(b) }
 };
+
+/** Whether a codec name is a built-in label-array codec (labelac, slabelac: no byte shuffle, and
+ * the array's shape goes with its bytes). */
+export function isLabelCodec(name: string, extra?: { [name: string]: Codec }): boolean {
+    const c = getCodec(name, extra);
+    return c === CODECS.labelac || c === CODECS.slabelac;
+}
 
 /** Adds or replaces a codec: registerCodec('zstd', {decode: (bytes, size) => ..., encode: ...}). */
 export function registerCodec(name: string, codec: Codec): void {

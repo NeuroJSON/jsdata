@@ -41,7 +41,9 @@
   arrays, the special matrices of `_ArrayShape_`, compressed, byte-shuffled and chunked arrays,
   maps, tables, enumerations and byte streams.
 - **Codecs built in**: zlib and gzip (Node.js's own zlib, or a bundled pako in browsers), lz4 and
-  lz4hc (raw LZ4 blocks, as zmat and jsonlab write them) and base64; any other codec (lzma, zstd,
+  lz4hc (raw LZ4 blocks, as zmat and jsonlab write them), base64, and, for label arrays
+  (segmentations, atlases, masks), the experimental labelac and slabelac (the bytes jdai, zmat,
+  jsonlab and pyjdata write; slabelac skips 4×4×4 blocks of one label); any other codec (lzma, zstd,
   blosc2 ...) plugs in with `registerCodec`.
 - **Its own `NDArray`**, or numjs arrays when numjs is loaded, as NeuroJSON.io's viewer uses them.
 - **Multi-threaded zlib (zlibmt)**: `stringifyAsync`, `parseAsync`, `savebjAsync`,
@@ -281,6 +283,7 @@ jd.decode({ _ArrayType_: 'double', _ArraySize_: [3, 3], _ArrayShape_: 'diag',
 ```js
 jd.stringify(value, { compression: 'zlib' });                   // or 'gzip', 'lz4', 'lz4hc', 'base64'
 jd.stringify(value, { compression: 'lz4', shuffle: true });     // byte-shuffled: floats compress better
+jd.stringify({ seg }, { compression: 'slabelac' });              // label arrays (or 'labelac')
 jd.stringify(value, { compression: 'zlib', compressArraySize: 100 });   // leave small arrays alone
 ```
 
@@ -401,7 +404,7 @@ Classes: `NDArray` (`data`, `shape`, `dtype`, `imag` for complex arrays; `get`, 
 
 | Option | Default | |
 |---|---|---|
-| `compression` | | `'zlib'`, `'gzip'`, `'lz4'`, `'lz4hc'`, `'base64'`, or a registered codec |
+| `compression` | | `'zlib'`, `'gzip'`, `'lz4'`, `'lz4hc'`, `'base64'`, `'labelac'`, `'slabelac'`, or a registered codec |
 | `compressArraySize` | `1` | the fewest elements an array needs to be compressed |
 | `shuffle` | `false` | shuffle the bytes of the elements before compressing (`true`: by element size) |
 | `level` | | the compression level |
@@ -497,7 +500,7 @@ questions you may have regarding jda:
 
 ## Acknowledgement
 
-jda's decoders and encoders, its lz4 and base64 codecs are its own. Its browser builds bundle the
+jda's decoders and encoders, its lz4, base64, labelac and slabelac codecs are its own. Its browser builds bundle the
 below open-source library, unmodified (in Node.js, jda uses Node's own zlib instead):
 
 1. **pako**: https://github.com/nodeca/pako (version 2.1.0)

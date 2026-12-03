@@ -177,6 +177,59 @@ test('lz4 blocks round trip', () => {
     throws(() => jd.lz4Decode(Uint8Array.from([0x1f, 1, 0xff, 0xff])), /offset|truncated/);
 });
 
+test('labelac and slabelac: the streams jdai, zmat, jsonlab and pyjdata write; JData arrays', () => {
+    // labelac: MATLAB's magic(6) > 18 in its memory order (the rows of its transpose)
+    const m6 = [35, 3, 31, 8, 30, 4, 1, 32, 9, 28, 5, 36, 6, 7, 2, 33, 34, 29, 26, 21, 22, 17, 12, 13, 19, 23, 27, 10, 14, 18, 24, 25, 20, 15, 16, 11];
+    const mask = Uint8Array.from(m6, (v) => (v > 18 ? 1 : 0));
+    const lac = [1, 1, 6, 6, 36, 2, 0, 1, 1, 200, 255, 211, 93, 57, 173, 181, 220];
+    same(Array.from(jd.labelacEncode(mask, 1, 6, 6)), lac);
+    same(jd.labelacDecode(Uint8Array.from(lac)), mask);
+    // slabelac: a 4 x 8 x 8 array with single-label blocks of 0 and of 1, a row of mixed blocks,
+    // one element of 2
+    const b = new Uint8Array(256);
+    for (let z = 0; z < 4; z++) {
+        for (let y = 0; y < 8; y++) {
+            for (let x = 0; x < 8; x++) {
+                b[(z * 8 + y) * 8 + x] = (x >= 4 && y >= 2 ? 1 : 0) + (z === 3 && x === 0 && y === 0 ? 2 : 0);
+            }
+        }
+    }
+    const slac = [2, 1, 8, 8, 128, 2, 3, 0, 1, 2, 2, 1, 170, 255, 174, 46, 18, 5, 192, 118, 133, 178];
+    same(Array.from(jd.slabelacEncode(b, 1, 8, 8)), slac);
+    same(jd.slabelacDecode(Uint8Array.from(slac)), b);
+    same(jd.labelacDecode(Uint8Array.from(slac)), b);      // (labelac reads version 2)
+    // round trips: element sizes, shapes that are not whole blocks, one value, empty
+    const seg = new Uint16Array(23 * 30 * 37);
+    for (let i = 0; i < seg.length; i++) {
+        const x = i % 37, y = Math.floor(i / 37) % 30, z = Math.floor(i / (37 * 30));
+        seg[i] = ((x - 20) ** 2 + (y - 16) ** 2 + (z - 12) ** 2 < 100 ? 300 : 0) + (x > 30 ? 7 : 0);
+    }
+    const sb = new Uint8Array(seg.buffer);
+    for (const [enc, dec] of [[jd.labelacEncode, jd.labelacDecode], [jd.slabelacEncode, jd.slabelacDecode]]) {
+        same(dec(enc(sb, 2, 37, 30)), sb);
+        const wide = new Uint8Array(seg.length * 8);
+        seg.forEach((v, i) => { wide[i * 8] = v & 255; wide[i * 8 + 1] = v >> 8; wide[i * 8 + 7] = v ? 0x80 : 0; });
+        same(dec(enc(wide, 8, 37, 30)), wide);
+        same(dec(enc(new Uint8Array(100).fill(9), 1, 100, 1)), new Uint8Array(100).fill(9));
+        same(dec(enc(new Uint8Array(0), 1, 1, 1)), new Uint8Array(0));
+        throws(() => dec(enc(sb, 2, 37, 30).subarray(0, 60)), /ends early|malformed/);
+        throws(() => enc(sb, 3, 1, 1), /1, 2, 4 or 8/);
+    }
+    // (about as small: its extra rANS lanes, 4 bytes each, aside)
+    assert.ok(jd.slabelacEncode(sb, 2, 37, 30).length < 1.1 * jd.labelacEncode(sb, 2, 37, 30).length + 64);
+    // JData: the array's shape goes with its bytes, and no byte shuffle
+    const a = new jd.NDArray(seg, [23, 30, 37], 'uint16');
+    for (const c of ['labelac', 'slabelac']) {
+        const e = JSON.parse(jd.stringify({ a }, { compression: c, shuffle: true })).a;
+        assert.strictEqual(e._ArrayZipType_, c);
+        assert.strictEqual(e._ArrayShuffle_, undefined);
+        same(Array.from(jd.base64ToBytes(e._ArrayZipData_)), Array.from((c === 'labelac' ? jd.labelacEncode : jd.slabelacEncode)(sb, 2, 37, 30)));
+        const r = jd.parse(jd.stringify({ a }, { compression: c }));
+        same(r.a.shape, [23, 30, 37]);
+        same(Array.from(r.a.data), Array.from(seg));
+    }
+});
+
 test('chunks: 1-D, N-D row- and column-major, complex', () => {
     const shape = [5, 7];
     const vals = Float64Array.from({ length: 35 }, (_, k) => k + 0.5);

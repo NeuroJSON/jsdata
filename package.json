@@ -1,7 +1,7 @@
 {
   "name": "jda",
   "version": "1.0.0",
-  "description": "JData annotations for JavaScript in browsers and Node.js: typed, N-D, complex and sparse arrays, compressed arrays (zlib, gzip, lz4), special matrices, chunks, maps, tables, byte streams; with bjd for BJData",
+  "description": "JData annotations for JavaScript in browsers and Node.js: typed, N-D, complex and sparse arrays, compressed arrays (zlib, gzip, lz4, labelac, slabelac), special matrices, chunks, maps, tables, byte streams; with bjd for BJData",
   "main": "dist/jdata.cjs",
   "module": "dist/jdata.mjs",
   "types": "dist/types/index.d.ts",

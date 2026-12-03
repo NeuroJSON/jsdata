@@ -13,6 +13,7 @@
 import { decode, DecodeOptions, JDataDecoder } from './decode';
 import { encode, EncodeOptions, JDataEncoder } from './encode';
 import { registerCodec, getCodec, codecNames, base64ToBytes, bytesToBase64, lz4Decode, lz4Encode, shuffle, unshuffle, Codec } from './codecs';
+import { labelacEncode, labelacDecode, slabelacEncode, slabelacDecode } from './labelac';
 import { NDArray, SparseArray, nest } from './ndarray';
 import { zipBytes } from './decode';
 import { unzipPayloads, zipPayloads, ZipJob } from './payloads';
@@ -21,7 +22,8 @@ import { ThreadOptions, adler32, closeWorkers } from './zlibmt';
 
 export {
     decode, encode, DecodeOptions, EncodeOptions, JDataDecoder, JDataEncoder, registerCodec, codecNames, Codec,
-    base64ToBytes, bytesToBase64, lz4Decode, lz4Encode, shuffle, unshuffle, NDArray, SparseArray, nest,
+    base64ToBytes, bytesToBase64, lz4Decode, lz4Encode, labelacEncode, labelacDecode, slabelacEncode, slabelacDecode,
+    shuffle, unshuffle, NDArray, SparseArray, nest,
     ThreadOptions, zlibmt, adler32, closeWorkers
 };
 

@@ -5,7 +5,17 @@
  * Copyright (c) 2019-2026 Qianqian Fang <q.fang at neu.edu>. BSD 3-clause license.
  */
 
-import { Codec, getCodec, bytesToBase64, shuffle, isBuiltinBase64, ZLIB_CODEC, GZIP_CODEC } from './codecs';
+import { Codec, getCodec, bytesToBase64, shuffle, isBuiltinBase64, isLabelCodec, ZLIB_CODEC, GZIP_CODEC } from './codecs';
+
+/** labelac's element size and two fastest dimensions of an array's payload (its _ArraySize_'s two
+ * last ones; complex or sparse data: one row) */
+function labelShape(out: any, es: number, nbytes: number): { es: number; nx: number; ny: number } {
+    const s = out._ArraySize_;
+    if (out._ArrayIsComplex_ || out._ArrayIsSparse_ || !Array.isArray(s) || !s.length) {
+        return { es, nx: nbytes / es, ny: 1 };
+    }
+    return { es, nx: Number(s[s.length - 1]), ny: s.length > 1 ? Number(s[s.length - 2]) : 1 };
+}
 import { zlibmtEncodeSync } from './zlibmt';
 import { ZipJob } from './payloads';
 import { NDArray, SparseArray, ELEM_BYTES, typeOfTypedArray, isTypedArray, arrayOf, product } from './ndarray';
@@ -16,7 +26,8 @@ export interface EncodeOptions {
      * numbers in arrays); 'bjdata': for a BJData writer such as bjd (raw payloads, IEEE numbers,
      * typed arrays left as they are) */
     target?: 'json' | 'bjdata';
-    /** compress the arrays: 'zlib', 'gzip', 'lz4', 'base64', or a registered codec */
+    /** compress the arrays: 'zlib', 'gzip', 'lz4', 'base64', 'labelac' or 'slabelac' (label arrays;
+     *  experimental), or a registered codec */
     compression?: string;
     /** the fewest elements an array needs to be compressed (default 1) */
     compressArraySize?: number;
@@ -173,7 +184,7 @@ export class JDataEncoder {
     private zipInto(out: any, data: any, t: string, method: string, zipsize: number[]): any {
         out._ArrayZipType_ = method;
         out._ArrayZipSize_ = zipsize;
-        const w = this.o.shuffle === true ? ELEM_BYTES[t] : Number(this.o.shuffle || 0);
+        const w = isLabelCodec(method, this.o.codecs) ? 0 : this.o.shuffle === true ? ELEM_BYTES[t] : Number(this.o.shuffle || 0);
         if (w > 1) {
             out._ArrayShuffle_ = w;
         }
@@ -203,7 +214,7 @@ export class JDataEncoder {
             return null;
         }
         const c = z === ZLIB_CODEC && this.o.zlibmt ? zlibmtEncodeSync(b, this.o.level === undefined ? 6 : this.o.level) :
-            z.encode(b, { level: this.o.level, type: t });
+            z.encode(b, { level: this.o.level, type: t, ...labelShape(out, ELEM_BYTES[t], b.length) });
         return this.format(c, method, asText);
     }
 
