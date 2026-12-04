@@ -144,7 +144,7 @@ test('compression: every built-in codec, shuffle, big-endian payloads', () => {
     const be = new Uint8Array([0x3f, 0xf0, 0, 0, 0, 0, 0, 0, 0x40, 0, 0, 0, 0, 0, 0, 0]);
     const z = dec({ _ArrayType_: 'double', _ArraySize_: [2], _ArrayZipType_: 'base64', _ArrayZipEndian_: 'big', _ArrayZipSize_: [1, 2], _ArrayZipData_: jd.bytesToBase64(be) });
     same(Array.from(z.data), [1, 2]);
-    throws(() => dec({ _ArrayType_: 'double', _ArraySize_: [1], _ArrayZipType_: 'zstd', _ArrayZipSize_: [1, 1], _ArrayZipData_: 'AA==' }), /no codec/);
+    throws(() => dec({ _ArrayType_: 'double', _ArraySize_: [1], _ArrayZipType_: 'lzma', _ArrayZipSize_: [1, 1], _ArrayZipData_: 'AA==' }), /no codec/);
     throws(() => dec({ _ArrayType_: 'double', _ArraySize_: [1], _ArrayShuffle_: -8, _ArrayZipType_: 'zlib', _ArrayZipSize_: [1, 1], _ArrayZipData_: 'AA==' }), /bit-wise/);
 });
 
