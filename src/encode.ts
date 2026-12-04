@@ -5,7 +5,7 @@
  * Copyright (c) 2019-2026 Qianqian Fang <q.fang at neu.edu>. BSD 3-clause license.
  */
 
-import { Codec, getCodec, bytesToBase64, shuffle, isBuiltinBase64, isLabelCodec, ZLIB_CODEC, GZIP_CODEC } from './codecs';
+import { Codec, getCodec, bytesToBase64, shuffle, isLabelCodec, ZLIB_CODEC, GZIP_CODEC } from './codecs';
 
 /** labelac's element size and two fastest dimensions of an array's payload (its _ArraySize_'s two
  * last ones; complex or sparse data: one row) */
@@ -120,7 +120,8 @@ export class JDataEncoder {
         }
         if (x instanceof ArrayBuffer || x instanceof DataView) {
             const b = x instanceof DataView ? new Uint8Array(x.buffer, x.byteOffset, x.byteLength) : new Uint8Array(x);
-            return { _ByteStream_: this.json ? bytesToBase64(b) : b };
+            // (BJData: bytes, [$B, which bjd writes for a DataView; JSON: Base64 text)
+            return { _ByteStream_: this.json ? bytesToBase64(b) : new DataView(b.buffer, b.byteOffset, b.byteLength) };
         }
         if (this.stack.indexOf(x) >= 0) {
             throw new Error('jdata: cannot encode a circular structure');
@@ -198,11 +199,9 @@ export class JDataEncoder {
         if (w > 1) {
             b = shuffle(b, w);
         }
+        // (JSON: a payload is its Base64 text, unless the codec's output is text already: the
+        // base64 codec's text is stored as the string)
         const asText = this.o.base64 !== undefined ? this.o.base64 : this.json;
-        if (asText && method.toLowerCase() === 'base64' && isBuiltinBase64(method, this.o.codecs)) {
-            // (the base64 codec: its output is already the text)
-            return bytesToBase64(b);
-        }
         const z = getCodec(method, this.o.codecs);
         if (!z.encode) {
             throw new Error('jdata: the codec ' + method + ' cannot compress');
@@ -234,8 +233,9 @@ export class JDataEncoder {
     /** An annotated N-D array of typed (or plain) data. */
     private typed(data: any, shape: number[], dtype?: string, imag?: any): any {
         const t = dtype || typeOfTypedArray(data) || 'double';
+        // (a logical array: _ArrayType_ "logical", as the specification has it; its payload bytes)
         const jt = t === 'logical' ? 'uint8' : t;
-        const out: any = { _ArrayType_: jt, _ArraySize_: shape.slice() };
+        const out: any = { _ArrayType_: t === 'logical' ? 'logical' : jt, _ArraySize_: shape.slice() };
         if (imag !== undefined) {
             out._ArrayIsComplex_ = true;
         }

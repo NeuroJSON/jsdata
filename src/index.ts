@@ -29,9 +29,75 @@ export {
 
 export const version = '1.0.0';
 
+/**
+ * JSON.parse, with the integers a double does not hold exactly (beyond 2^53) as BigInt values:
+ * such literals are wrapped as tagged strings before parsing and turned back after, so they
+ * reach the decoder (and a uint64/int64 array) exactly. Text without one is parsed as it is.
+ */
+export function parseJSON(text: string): any {
+    if (!/\d{16,}/.test(text)) {
+        return JSON.parse(text);
+    }
+    const LIMIT = BigInt('9007199254740992');
+    let out = '';
+    let last = 0;
+    let found = false;
+    const n = text.length;
+    let i = 0;
+    while (i < n) {
+        const c = text.charCodeAt(i);
+        if (c === 34) {                  // a string: skipped, escapes and all
+            i++;
+            while (i < n) {
+                const d = text.charCodeAt(i);
+                if (d === 92) {
+                    i += 2;
+                    continue;
+                }
+                if (d === 34) {
+                    break;
+                }
+                i++;
+            }
+            i++;
+            continue;
+        }
+        if (c === 45 || (c >= 48 && c <= 57)) {
+            const neg = c === 45;
+            let j = neg ? i + 1 : i;
+            while (j < n && text.charCodeAt(j) >= 48 && text.charCodeAt(j) <= 57) {
+                j++;
+            }
+            const ndig = j - i - (neg ? 1 : 0);
+            const next = j < n ? text[j] : '';
+            if (ndig >= 16 && next !== '.' && next !== 'e' && next !== 'E') {
+                const lit = text.slice(i, j);
+                const v = BigInt(lit);
+                if (v > LIMIT || v < -LIMIT) {
+                    out += text.slice(last, i) + '"\\u0000' + lit + '"';
+                    last = j;
+                    found = true;
+                }
+            }
+            while (j < n && '0123456789eE+-.'.indexOf(text[j]) >= 0) {
+                j++;
+            }
+            i = j;
+            continue;
+        }
+        i++;
+    }
+    if (!found) {
+        return JSON.parse(text);
+    }
+    out += text.slice(last);
+    return JSON.parse(out, (_k: string, v: any) =>
+        typeof v === 'string' && v.charCodeAt(0) === 0 && /^\u0000-?\d+$/.test(v) ? BigInt(v.slice(1)) : v);
+}
+
 /** Values of JSON text with JData annotations. */
 export function parse(text: string, opts: DecodeOptions = {}): any {
-    return decode(JSON.parse(text), opts);
+    return decode(parseJSON(text), opts);
 }
 
 /** JSON replacer for the values JSON.stringify cannot write itself. */
@@ -106,7 +172,7 @@ export async function encodeAsync(value: any, opts: EncodeOptions & ThreadOption
 
 /** parse(), with the payloads inflated on threads. */
 export function parseAsync(text: string, opts: DecodeOptions & ThreadOptions = {}): Promise<any> {
-    return decodeAsync(JSON.parse(text), opts);
+    return decodeAsync(parseJSON(text), opts);
 }
 
 /** stringify(), with the payloads deflated on threads. */

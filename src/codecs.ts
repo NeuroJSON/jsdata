@@ -403,6 +403,8 @@ const CODECS: { [name: string]: Codec } = {
     lz4: { encode: (b) => lz4Encode(b), decode: (b, size) => lz4Decode(b, size) },
     lz4hc: { encode: (b) => lz4Encode(b), decode: (b, size) => lz4Decode(b, size) },
     base64: BASE64,
+    // the bytes as they are (JData: an array stored without compression)
+    identity: { encode: (b) => b, decode: (b) => b },
     // (label arrays: opts.es the element size, opts.nx and opts.ny the two fastest dimensions)
     labelac: { encode: (b, o) => labelacEncode(b, (o && o.es) || 1, (o && o.nx) || 0, (o && o.ny) || 1), decode: (b) => labelacDecode(b) },
     slabelac: { encode: (b, o) => slabelacEncode(b, (o && o.es) || 1, (o && o.nx) || 0, (o && o.ny) || 1), decode: (b) => slabelacDecode(b) }

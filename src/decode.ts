@@ -312,7 +312,27 @@ export class JDataDecoder {
                 if (done) {
                     this.unzipped!.delete(z);     // (used once: the array takes the bytes)
                 }
-                let b = done || codec.decode(zipBytes(z, this.o.base64 !== false, isB64), count === undefined ? undefined : count * ELEM_BYTES[t as string], zopts);
+                const want = count === undefined ? undefined : count * ELEM_BYTES[t as string];
+                let b: Uint8Array;
+                if (done) {
+                    b = done;
+                } else if (isB64) {
+                    // the base64 codec's text (in JSON, stored as the string); one Base64-encoded a
+                    // second time (earlier jdai) decodes to text again, not to the array's size
+                    b = codec.decode(zipBytes(z, this.o.base64 !== false, true), want, zopts);
+                    if (want !== undefined && b.length !== want) {
+                        try {
+                            const again = codec.decode(b, want, zopts);
+                            if (again.length === want) {
+                                b = again;
+                            }
+                        } catch (e) {
+                            // (not Base64 text: kept as decoded once)
+                        }
+                    }
+                } else {
+                    b = codec.decode(zipBytes(z, this.o.base64 !== false, false), want, zopts);
+                }
                 if (nshuffle > 1) {
                     b = unshuffle(b, nshuffle);
                 }
@@ -320,15 +340,33 @@ export class JDataDecoder {
             };
             const inflate = (z: any, count: number): any => fromBytes(bytesOf(z, count), t as string, count, big);
             if (x._ArrayChunks_ !== undefined && Array.isArray(x._ArrayZipData_) && numbers(x._ArrayChunks_).length === 1) {
-                // 1-D tiles: slices of the byte stream of the pre-processed array
-                const parts = x._ArrayZipData_.map((z: any) => bytesOf(z));
-                const all = new Uint8Array(parts.reduce((n: number, b: Uint8Array) => n + b.length, 0));
-                let at = 0;
-                for (const b of parts) {
-                    all.set(b, at);
-                    at += b.length;
+                // 1-D tiles: slices of the byte stream of the pre-processed array; a tile may
+                // also be a constant, null (unwritten) or its numbers uncompressed (chunk 4.3)
+                const L = numbers(x._ArrayChunks_)[0];
+                const total = product(pre);
+                // (a dense complex buffer: the real parts, then the imaginary parts)
+                const nreal = iscomplex && !issparse && shapeSpec === undefined ? total / 2 : total;
+                const sp = x._ArrayZipData_.map((z: any, ci: number) => {
+                    const n = Math.max(0, Math.min(L, total - ci * L));
+                    return this.specialTile(x, z, t, n, Math.max(0, Math.min(n, nreal - ci * L)));
+                });
+                if (sp.every((v: any) => v === undefined)) {
+                    const parts = x._ArrayZipData_.map((z: any) => bytesOf(z));
+                    const all = new Uint8Array(parts.reduce((n: number, b: Uint8Array) => n + b.length, 0));
+                    let at = 0;
+                    for (const b of parts) {
+                        all.set(b, at);
+                        at += b.length;
+                    }
+                    values = fromBytes(all, t, total, big);
+                } else {
+                    const Ctor = typedArrayFor(t);
+                    values = new Ctor(total);
+                    x._ArrayZipData_.forEach((z: any, ci: number) => {
+                        const n = Math.max(0, Math.min(L, total - ci * L));
+                        values.set(sp[ci] !== undefined ? sp[ci] : inflate(z, n), ci * L);
+                    });
                 }
-                values = fromBytes(all, t, product(pre), big);
             } else if (x._ArrayChunks_ !== undefined && Array.isArray(x._ArrayZipData_)) {
                 values = this.chunks(x, t, size, pre, iscomplex, issparse || shapeSpec !== undefined, colmajor, inflate);
                 if (values.pre) {
@@ -409,6 +447,52 @@ export class JDataDecoder {
     }
 
     /** The pre-processed array of _ArrayChunks_ tiles. */
+    /**
+     * A chunk that is not compressed (chunk extension 4.3), as n values of type t of which the
+     * first nre are real parts: a number (a constant tile; "_NaN_" and the like in JSON), null
+     * (an unwritten tile: _ArrayFillValue_, else 0), or the tile's numbers themselves (a list in
+     * JSON; a typed array other than bytes in BJData). undefined: a compressed chunk.
+     */
+    private specialTile(x: any, z: any, t: string, n: number, nre: number): any {
+        const Ctor = typedArrayFor(t);
+        const isbig = Ctor === BigInt64Array || Ctor === BigUint64Array;
+        const conv = (v: any): any => {
+            if (typeof v === 'string') {
+                v = v === '_NaN_' ? NaN : v === '-_Inf_' ? -Infinity : Infinity;
+            }
+            if (isbig) {
+                return typeof v === 'bigint' ? v : Number.isFinite(Number(v)) ? BigInt(Math.round(Number(v))) : BigInt(0);
+            }
+            return Number(v);
+        };
+        const special = (v: any) => typeof v === 'string' && (v === '_NaN_' || v === '_Inf_' || v === '-_Inf_' || v === '+_Inf_');
+        let value: any;
+        if (z === null || z === undefined) {
+            const f = x._ArrayFillValue_;
+            value = f === undefined || f === null ? 0 : Array.isArray(f) ? f[0] : f;
+        } else if (typeof z === 'number' || typeof z === 'bigint' || typeof z === 'boolean' || special(z)) {
+            value = z;
+        } else if (Array.isArray(z) && this.o.base64 !== false) {
+            // (in JSON, a compressed chunk is text: a list is the tile's numbers)
+            if (z.length !== n) {
+                throw new Error('jdata: a chunk of ' + z.length + ' numbers for a tile of ' + n);
+            }
+            return Ctor.from(z.map(conv) as any);
+        } else if (isTypedArray(z) && !(z instanceof Uint8Array)) {
+            if (z.length !== n) {
+                throw new Error('jdata: a chunk of ' + z.length + ' numbers for a tile of ' + n);
+            }
+            return Ctor.from(Array.from(z as any, conv) as any);
+        } else {
+            return undefined;
+        }
+        const out: any = new Ctor(n);
+        if (nre > 0) {
+            out.fill(conv(value), 0, nre);
+        }
+        return out;
+    }
+
     private chunks(x: any, t: string, size: number[], pre: number[], iscomplex: boolean, nondense: boolean, colmajor: boolean,
         inflate: (z: any, count: number) => any): { values: any; pre?: number[] } {
         const chunk = numbers(x._ArrayChunks_);
@@ -450,7 +534,9 @@ export class JDataDecoder {
             const lo = gidx.map((g: number, k: number) => g * cs[k]);
             const ext = lo.map((l: number, k: number) => Math.min(cs[k], dims[k] - l));
             const count = product(ext);
-            const v = inflate(parts[ci], iscomplex && !nondense ? 2 * count : count);
+            const n = iscomplex && !nondense ? 2 * count : count;
+            const sv = this.specialTile(x, parts[ci], t, n, count);
+            const v = sv !== undefined ? sv : inflate(parts[ci], n);
             // place the tile, walking it in its storage order
             const ord = order(ext);
             const tidx = new Array(nd).fill(0);
