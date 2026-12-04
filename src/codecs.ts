@@ -2,7 +2,8 @@
  * Compression codecs of JData arrays (_ArrayZipType_): zlib and gzip (Node's zlib, or pako),
  * lz4/lz4hc (raw LZ4 blocks, as zmat writes them; built in), labelac and slabelac (label arrays;
  * built in, experimental), base64, and any codec registered
- * with registerCodec (lzma, zstd, blosc2, ... from other libraries); byte shuffling.
+ * with registerCodec (lzma, blosc2, ... from other libraries; zstd is built in under Node 22.15 and
+ * later, from Node's zlib); byte shuffling.
  *
  * Copyright (c) 2019-2026 Qianqian Fang <q.fang at neu.edu>. BSD 3-clause license.
  */
@@ -410,6 +411,18 @@ const CODECS: { [name: string]: Codec } = {
     slabelac: { encode: (b, o) => slabelacEncode(b, (o && o.es) || 1, (o && o.nx) || 0, (o && o.ny) || 1), decode: (b) => slabelacDecode(b) }
 };
 
+// zstd from Node's zlib where it has one (Node 22.15 and later); elsewhere, registerCodec('zstd', ...)
+if (NZ && typeof NZ.zstdDecompressSync === 'function' && typeof NZ.zstdCompressSync === 'function') {
+    CODECS.zstd = {
+        encode: (b, o) => {
+            const level = o && o.level ? Number(o.level) : 3;
+            const C = NZ.constants || {};
+            return own(NZ.zstdCompressSync(b, C.ZSTD_c_compressionLevel !== undefined ? { params: { [C.ZSTD_c_compressionLevel]: level } } : {}));
+        },
+        decode: (b) => giveAway(NZ.zstdDecompressSync(b))
+    };
+}
+
 /** Whether a codec name is a built-in label-array codec (labelac, slabelac: no byte shuffle, and
  * the array's shape goes with its bytes). */
 export function isLabelCodec(name: string, extra?: { [name: string]: Codec }): boolean {
@@ -427,9 +440,59 @@ export function getCodec(name: string, extra?: { [name: string]: Codec }): Codec
     const c = (extra && extra[key]) || CODECS[key];
     if (!c) {
         throw new Error('jdata: no codec for _ArrayZipType_ "' + name + '": register one with registerCodec("' + key +
-            '", {decode, encode}) (lzma, zstd, blosc2 ... are not built in)');
+            '", {decode, encode}) (lzma, lzip, blosc2 ... are not built in, nor zstd outside Node 22.15+)');
     }
     return c;
+}
+
+/** An _ArrayZipType_ (or compression option) as its codec names: one name, or a list of several
+ * (applied from the last to the first, decoded from the first to the last). */
+export function codecList(names: string | string[]): string[] {
+    if (typeof names === 'string') {
+        return [names.toLowerCase()];   // one codec (the common case)
+    }
+    return (Array.isArray(names) ? names : [names]).map((n) => String(n).toLowerCase());
+}
+
+/**
+ * The codec of a name or a list of names: several are chained (encoded from the last in the list
+ * to the first, decoded from the first to the last; a label codec only as the first applied, the
+ * only one given the options: the array's element size and shape).
+ */
+export function codecOf(names: string | string[], extra?: { [name: string]: Codec }): Codec {
+    if (typeof names === 'string') {
+        return getCodec(names.toLowerCase(), extra);
+    }
+    const ns = codecList(names);
+    if (ns.length === 1) {
+        return getCodec(ns[0], extra);
+    }
+    const cs = ns.map((n) => getCodec(n, extra));
+    ns.slice(0, -1).forEach((n) => {
+        if (isLabelCodec(n, extra)) {
+            throw new Error('jdata: labelac and slabelac can only be the first codec applied (the last in the list)');
+        }
+    });
+    return {
+        encode: (b, o) => {
+            let z = b;
+            for (let k = cs.length - 1; k >= 0; k--) {
+                const c = cs[k];
+                if (!c.encode) {
+                    throw new Error('jdata: the codec ' + ns[k] + ' cannot compress');
+                }
+                z = c.encode(z, k === cs.length - 1 ? o : { level: o && o.level });
+            }
+            return z;
+        },
+        decode: (b, size, o) => {
+            let z = b;
+            for (let k = 0; k < cs.length; k++) {
+                z = cs[k].decode(z, k === cs.length - 1 ? size : undefined, o);
+            }
+            return z;
+        }
+    };
 }
 
 /** Whether name is the built-in base64 codec here (not one registered in its place). */

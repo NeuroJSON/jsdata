@@ -5,10 +5,48 @@
  * Copyright (c) 2019-2026 Qianqian Fang <q.fang at neu.edu>. BSD 3-clause license.
  */
 
-import { Codec, getCodec, bytesToBase64, shuffle, isLabelCodec, ZLIB_CODEC, GZIP_CODEC } from './codecs';
+import { Codec, codecOf, codecList, bytesToBase64, shuffle, isLabelCodec, ZLIB_CODEC, GZIP_CODEC } from './codecs';
 
 /** labelac's element size and two fastest dimensions of an array's payload (its _ArraySize_'s two
  * last ones; complex or sparse data: one row) */
+/**
+ * The N-D tile shape chunks: 'auto' gives an array of these dimensions and element size in bytes
+ * (both parts of a complex number): [] (one payload) for arrays of fewer than 2 dimensions or under
+ * 2 MiB; else tiles of about 256 KiB (arrays up to 64 MiB) or 1 MiB (larger ones). Dimensions shorter
+ * than an even share are taken whole and the rest shared out among the others, each edge a power of
+ * two (nearest by its logarithm): the shapes of jdai, pyjdata and jsonlab.
+ */
+export function autoChunks(dims: number[], elemBytes: number): number[] {
+    const nd = dims.length;
+    const es = Math.max(1, elemBytes);
+    let nbytes = es;
+    for (const x of dims) {
+        nbytes *= x;
+    }
+    if (nd < 2 || nbytes < 2 * 1048576) {
+        return [];
+    }
+    let left = (nbytes <= 64 * 1048576 ? 262144 : 1048576) / es;
+    const cs = new Array(nd).fill(0);
+    let nopen = nd;
+    let edge = 1;
+    let again = true;
+    while (again && nopen > 0) {
+        again = false;
+        edge = Math.pow(Math.max(left, 1), 1 / nopen);
+        for (let k = 0; k < nd; k++) {
+            if (cs[k] === 0 && dims[k] <= edge) {
+                cs[k] = Math.max(1, dims[k]);
+                left /= cs[k];
+                nopen--;
+                again = true;
+            }
+        }
+    }
+    const e = Math.pow(2, Math.min(62, Math.max(0, Math.floor(Math.log2(edge) + 0.5))));
+    return cs.map((c, k) => (c ? c : Math.min(e, dims[k])));
+}
+
 function labelShape(out: any, es: number, nbytes: number): { es: number; nx: number; ny: number } {
     const s = out._ArraySize_;
     if (out._ArrayIsComplex_ || out._ArrayIsSparse_ || !Array.isArray(s) || !s.length) {
@@ -28,11 +66,15 @@ export interface EncodeOptions {
     target?: 'json' | 'bjdata';
     /** compress the arrays: 'zlib', 'gzip', 'lz4', 'base64', 'labelac' or 'slabelac' (label arrays;
      *  experimental), or a registered codec */
-    compression?: string;
+    compression?: string | string[];
     /** the fewest elements an array needs to be compressed (default 1) */
     compressArraySize?: number;
     /** shuffle the bytes of the elements before compressing (true: by the element size) */
     shuffle?: boolean | number;
+    /** compress in chunks (_ArrayChunks_): a number L (flat chunks of L elements), an N-D tile shape
+     * (in _ArraySize_ order; missing trailing entries take the whole dimension), or 'auto' (tiles of
+     * about 256 KiB or 1 MiB for arrays of 2 MiB or more, as jdai, pyjdata and jsonlab pick them) */
+    chunks?: number | number[] | 'auto';
     /** compression level */
     level?: number;
     /** _ArrayZipData_ as base64 text (default: true for JSON, false for BJData) */
@@ -181,11 +223,117 @@ export class JDataEncoder {
         return !!this.o.compression && n >= (this.o.compressArraySize === undefined ? 1 : this.o.compressArraySize);
     }
 
+    /** The chunk shape of the chunks option for an array of this shape (es: bytes per element, both
+     * parts of a complex one): null (one payload), [L] (flat chunks), or an N-D tile shape. */
+    private chunkShape(shape: number[], es: number): number[] | null {
+        const spec = this.o.chunks;
+        if (spec === undefined || spec === null) {
+            return null;
+        }
+        if (spec === 'auto') {
+            const cs = autoChunks(shape, es);
+            return cs.length ? cs : null;
+        }
+        const cs = (Array.isArray(spec) ? spec : [spec]).map(Number);
+        if (!cs.length) {
+            return null;
+        }
+        if (cs.some((c) => !(c > 0))) {
+            throw new Error('jdata: chunks hold a zero');
+        }
+        if (cs.length === 1) {
+            return cs;
+        }
+        if (cs.length > shape.length) {
+            throw new Error('jdata: chunks have more dimensions than the array');
+        }
+        return shape.map((d, k) => Math.max(1, Math.min(k < cs.length ? cs[k] : d, d)));
+    }
+
+    /** Adds the chunked payloads (_ArrayChunks_) of a dense array to out: flat segments of the
+     * pre-processed buffer ([L]), or N-D tiles in row-major order, each row-major, the real parts
+     * of a complex tile before its imaginary parts (the chunk extension, 3.2 and 3.3). */
+    private chunkInto(out: any, data: any, imag: any, shape: number[], t: string, method: string | string[], cs: number[]): any {
+        const n = product(shape);
+        const re = isTypedArray(data) ? data : Float64Array.from(data);
+        const im = imag === undefined ? undefined : isTypedArray(imag) ? imag : Float64Array.from(imag);
+        const Ctor: any = re.constructor;
+        out._ArrayZipType_ = Array.isArray(method) && method.length === 1 ? method[0] : method;
+        out._ArrayZipSize_ = im ? [2, n] : [1, n];
+        const w = isLabelCodec(codecList(method).slice(-1)[0], this.o.codecs) ? 0 : this.o.shuffle === true ? ELEM_BYTES[t] : Number(this.o.shuffle || 0);
+        if (w > 1) {
+            out._ArrayShuffle_ = w;
+        }
+        out._ArrayChunks_ = cs.slice();
+        const parts: any[] = [];
+        const jobs = this.jobs;
+        this.jobs = undefined;      // (each chunk its own payload, written here)
+        try {
+            if (cs.length === 1) {
+                let flat = re;
+                if (im) {
+                    flat = new Ctor(2 * n);
+                    flat.set(re, 0);
+                    flat.set(im, n);
+                }
+                for (let p = 0; p < flat.length; p += cs[0]) {
+                    const seg = flat.subarray(p, Math.min(p + cs[0], flat.length));
+                    parts.push(this.payload(seg, t, method, w, { _ArraySize_: [seg.length] }));
+                }
+            } else {
+                const nd = shape.length;
+                const grid = shape.map((d, k) => Math.ceil(d / cs[k]));
+                const st = new Array(nd);
+                let s = 1;
+                for (let k = nd - 1; k >= 0; k--) {
+                    st[k] = s;
+                    s *= shape[k];
+                }
+                const g = new Array(nd).fill(0);
+                const ntiles = product(grid);
+                for (let ti = 0; ti < ntiles; ti++) {
+                    const lo = g.map((x: number, k: number) => x * cs[k]);
+                    const ext = lo.map((l: number, k: number) => Math.min(cs[k], shape[k] - l));
+                    const count = product(ext);
+                    const tile = new Ctor(im ? 2 * count : count);
+                    const idx = new Array(nd).fill(0);
+                    for (let e = 0; e < count; e++) {
+                        let p = 0;
+                        for (let k = 0; k < nd; k++) {
+                            p += (lo[k] + idx[k]) * st[k];
+                        }
+                        tile[e] = re[p];
+                        if (im) {
+                            tile[count + e] = im[p];
+                        }
+                        for (let k = nd - 1; k >= 0; k--) {
+                            if (++idx[k] < ext[k]) {
+                                break;
+                            }
+                            idx[k] = 0;
+                        }
+                    }
+                    parts.push(this.payload(tile, t, method, w, im ? { _ArrayIsComplex_: true } : { _ArraySize_: ext }));
+                    for (let k = nd - 1; k >= 0; k--) {
+                        if (++g[k] < grid[k]) {
+                            break;
+                        }
+                        g[k] = 0;
+                    }
+                }
+            }
+        } finally {
+            this.jobs = jobs;
+        }
+        out._ArrayZipData_ = parts;
+        return out;
+    }
+
     /** Adds the compressed payload of typed data of type t (and its annotations) to out. */
-    private zipInto(out: any, data: any, t: string, method: string, zipsize: number[]): any {
-        out._ArrayZipType_ = method;
+    private zipInto(out: any, data: any, t: string, method: string | string[], zipsize: number[]): any {
+        out._ArrayZipType_ = Array.isArray(method) && method.length === 1 ? method[0] : method;
         out._ArrayZipSize_ = zipsize;
-        const w = isLabelCodec(method, this.o.codecs) ? 0 : this.o.shuffle === true ? ELEM_BYTES[t] : Number(this.o.shuffle || 0);
+        const w = isLabelCodec(codecList(method).slice(-1)[0], this.o.codecs) ? 0 : this.o.shuffle === true ? ELEM_BYTES[t] : Number(this.o.shuffle || 0);
         if (w > 1) {
             out._ArrayShuffle_ = w;
         }
@@ -194,7 +342,7 @@ export class JDataEncoder {
     }
 
     /** The compressed payload of typed data of type t. */
-    private payload(data: any, t: string, method: string, w: number, out: any): any {
+    private payload(data: any, t: string, method: string | string[], w: number, out: any): any {
         let b = bytesOf(data, t);
         if (w > 1) {
             b = shuffle(b, w);
@@ -202,7 +350,7 @@ export class JDataEncoder {
         // (JSON: a payload is its Base64 text, unless the codec's output is text already: the
         // base64 codec's text is stored as the string)
         const asText = this.o.base64 !== undefined ? this.o.base64 : this.json;
-        const z = getCodec(method, this.o.codecs);
+        const z = codecOf(method, this.o.codecs);
         if (!z.encode) {
             throw new Error('jdata: the codec ' + method + ' cannot compress');
         }
@@ -218,8 +366,8 @@ export class JDataEncoder {
     }
 
     /** A compressed payload as _ArrayZipData_. */
-    private format(c: Uint8Array, method: string, asText: boolean): any {
-        if (asText && method.toLowerCase() === 'base64') {
+    private format(c: Uint8Array, method: string | string[], asText: boolean): any {
+        if (asText && codecList(method)[0] === 'base64') {
             let s = '';
             for (let k = 0; k < c.length; k += 8192) {
                 s += String.fromCharCode.apply(null, c.subarray(k, k + 8192) as any);
@@ -242,8 +390,12 @@ export class JDataEncoder {
         const n = product(shape);
         const big = jt === 'int64' || jt === 'uint64';
         // (64-bit integers do not survive as JSON numbers: compressed even when not asked)
-        const method = this.zip(n) ? (this.o.compression as string) : this.json && big ? 'zlib' : null;
+        const method = this.zip(n) ? (this.o.compression as string | string[]) : this.json && big ? 'zlib' : null;
         if (method) {
+            const cs = this.chunkShape(shape, ELEM_BYTES[jt] * (imag !== undefined ? 2 : 1));
+            if (cs) {
+                return this.chunkInto(out, data, imag, shape, jt, method, cs);
+            }
             let flat = data;
             if (imag !== undefined) {
                 const Ctor = data.constructor;
@@ -294,7 +446,7 @@ export class JDataEncoder {
             out._ArrayIsComplex_ = true;
         }
         if (this.zip(rows * nnz)) {
-            return this.zipInto(out, all, s.dtype, this.o.compression as string, [rows, nnz]);
+            return this.zipInto(out, all, s.dtype, this.o.compression as string | string[], [rows, nnz]);
         }
         const rowsOut: any[] = [];
         for (let r = 0; r < rows; r++) {

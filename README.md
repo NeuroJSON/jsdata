@@ -41,10 +41,12 @@
   arrays, the special matrices of `_ArrayShape_`, compressed, byte-shuffled and chunked arrays,
   maps, tables, enumerations and byte streams.
 - **Codecs built in**: zlib and gzip (Node.js's own zlib, or a bundled pako in browsers), lz4 and
-  lz4hc (raw LZ4 blocks, as zmat and jsonlab write them), base64, and, for label arrays
+  lz4hc (raw LZ4 blocks, as zmat and jsonlab write them), base64, identity (no compression), and, for label arrays
   (segmentations, atlases, masks), the experimental labelac and slabelac (the bytes jdai, zmat,
-  jsonlab and pyjdata write; slabelac skips 4×4×4 blocks of one label); any other codec (lzma, zstd,
-  blosc2 ...) plugs in with `registerCodec`.
+  jsonlab and pyjdata write; slabelac skips 4×4×4 blocks of one label); zstd under Node 22.15 and
+  later (from Node's zlib); any other codec (lzma, lzip, blosc2, or zstd in browsers) plugs in with
+  `registerCodec`. Several codecs apply one after another when `compression` is a list
+  (`['base64', 'zlib']`: zlib, then Base64), as `_ArrayZipType_` then lists them.
 - **Its own `NDArray`**, or numjs arrays when numjs is loaded, as NeuroJSON.io's viewer uses them.
 - **Multi-threaded zlib (zlibmt)**: `stringifyAsync`, `parseAsync`, `savebjAsync`,
   `loadbjAsync` (and `encodeAsync`, `decodeAsync`) compress and decompress zlib and gzip arrays

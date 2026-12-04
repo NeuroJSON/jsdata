@@ -11,7 +11,7 @@
  */
 
 import { decode, DecodeOptions, JDataDecoder } from './decode';
-import { encode, EncodeOptions, JDataEncoder } from './encode';
+import { encode, EncodeOptions, JDataEncoder, autoChunks } from './encode';
 import { registerCodec, getCodec, codecNames, base64ToBytes, bytesToBase64, lz4Decode, lz4Encode, shuffle, unshuffle, Codec } from './codecs';
 import { labelacEncode, labelacDecode, slabelacEncode, slabelacDecode } from './labelac';
 import { NDArray, SparseArray, nest } from './ndarray';
@@ -24,7 +24,7 @@ export {
     decode, encode, DecodeOptions, EncodeOptions, JDataDecoder, JDataEncoder, registerCodec, codecNames, Codec,
     base64ToBytes, bytesToBase64, lz4Decode, lz4Encode, labelacEncode, labelacDecode, slabelacEncode, slabelacDecode,
     shuffle, unshuffle, NDArray, SparseArray, nest,
-    ThreadOptions, zlibmt, adler32, closeWorkers
+    ThreadOptions, zlibmt, adler32, closeWorkers, autoChunks
 };
 
 export const version = '1.0.0';

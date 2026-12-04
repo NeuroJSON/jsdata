@@ -5,7 +5,7 @@
  * Copyright (c) 2019-2026 Qianqian Fang <q.fang at neu.edu>. BSD 3-clause license.
  */
 
-import { Codec, getCodec, base64ToBytes, unshuffle, own, takeOwned, ZLIB_CODEC, GZIP_CODEC } from './codecs';
+import { Codec, getCodec, codecOf, codecList, base64ToBytes, unshuffle, own, takeOwned, ZLIB_CODEC, GZIP_CODEC } from './codecs';
 import {
     NDArray, SparseArray, canonicalType, typedArrayFor, ELEM_BYTES, toTyped, specialNumber, product,
     nest, reorder, isTypedArray, typeOfTypedArray
@@ -297,9 +297,12 @@ export class JDataDecoder {
             if (!pre.length) {
                 pre = [product(size)];
             }
-            const ztype = x._ArrayZipType_ === undefined ? 'zlib' : String(x._ArrayZipType_);
-            const codec = getCodec(ztype, this.o.codecs);
-            const isB64 = ztype.toLowerCase() === 'base64';
+            // (several codecs, a list: decoded from the first to the last; JSON stores the text of
+            // a first base64 codec as the string, the Base64 of the bytes otherwise)
+            const znames = codecList(x._ArrayZipType_ === undefined ? 'zlib' : x._ArrayZipType_);
+            const codec = codecOf(znames.length === 1 ? znames[0] : znames, this.o.codecs);
+            const firstB64 = znames[0] === 'base64';
+            const isB64 = firstB64 && znames.length === 1;
             const big = x._ArrayZipEndian_ !== undefined && String(x._ArrayZipEndian_).toLowerCase() === 'big';
             const nshuffle = x._ArrayShuffle_ !== undefined ? Number(numbers(x._ArrayShuffle_)[0]) : 0;
             if (nshuffle < 0) {
@@ -331,7 +334,7 @@ export class JDataDecoder {
                         }
                     }
                 } else {
-                    b = codec.decode(zipBytes(z, this.o.base64 !== false, false), want, zopts);
+                    b = codec.decode(zipBytes(z, this.o.base64 !== false, firstB64), want, zopts);
                 }
                 if (nshuffle > 1) {
                     b = unshuffle(b, nshuffle);

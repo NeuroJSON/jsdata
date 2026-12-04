@@ -514,6 +514,55 @@ atest('decodeAsync, encodeAsync, parseAsync, stringifyAsync, BJData', async () =
     same(Array.from(jd.loadbj(b, { bjd }).m.data), Array.from(m));
 });
 
+// ---- several codecs (_ArrayZipType_ a list), identity, the base64 codec ------------------------------
+
+test('several codecs: applied from the last to the first, Base64 once in JSON', () => {
+    const v = Float64Array.from([1, 2, 3, 4, 5, 6]);
+    for (const c of [['base64', 'zlib'], ['zlib', 'base64'], ['zlib', 'zlib'], ['identity', 'lz4']]) {
+        const s = jd.stringify({ v }, { compression: c, compressArraySize: 0 });
+        same(JSON.parse(s).v._ArrayZipType_, c);
+        same(Array.from(jd.parse(s).v.data || jd.parse(s).v), Array.from(v));
+    }
+    const s = jd.stringify({ v }, { compression: ['base64', 'zlib'], compressArraySize: 0 });
+    assert.ok(JSON.parse(s).v._ArrayZipData_.startsWith('eJ'));      // zlib's header, in Base64
+    throws(() => jd.stringify({ v: new jd.NDArray(Uint8Array.from([1, 2, 3]), [3], 'uint8') }, { compression: ['labelac', 'zlib'], compressArraySize: 0 }), /first codec applied/);
+});
+
+test('identity and base64: the same JSON text, a twice-encoded base64 payload read too', () => {
+    const v = Float64Array.from([1, 2]);
+    const a = JSON.parse(jd.stringify({ v }, { compression: 'identity', compressArraySize: 0 })).v._ArrayZipData_;
+    const b = JSON.parse(jd.stringify({ v }, { compression: 'base64', compressArraySize: 0 })).v._ArrayZipData_;
+    same(a, 'AAAAAAAA8D8AAAAAAAAAQA==');
+    same(b, a);
+    const twice = { _ArrayType_: 'double', _ArraySize_: [2], _ArrayZipType_: 'base64', _ArrayZipSize_: [1, 2], _ArrayZipData_: 'QUFBQUFBQUE4RDhBQUFBQUFBQUFRQT09' };
+    same(list(dec(twice)), [1, 2]);
+});
+
+test('exact integers beyond 2^53 and chunk-extension tiles', () => {
+    same(Array.from(jd.parse('{"_ArrayType_":"uint64","_ArraySize_":[2],"_ArrayData_":[18446744073709551615,1]}').data), [18446744073709551615n, 1n]);
+    const t = jd.parse('{"_ArrayType_":"double","_ArraySize_":[2,4],"_ArrayZipType_":"zlib","_ArrayZipSize_":[1,8],"_ArrayChunks_":[1,2],"_ArrayZipData_":[5,null,[1,2],"_NaN_"]}');
+    same(Array.from(t.data).map((x) => (isNaN(x) ? 'nan' : x)), [5, 5, 0, 0, 1, 2, 'nan', 'nan']);
+});
+
+test('chunked writing: flat chunks, N-D tiles, complex tiles, auto', () => {
+    const d = new Float64Array(120).map((_, p) => p + 0.5);
+    const a = new jd.NDArray(d, [6, 5, 4], 'double');
+    for (const chunks of [[2, 3], [7], [2, 2, 2], [100]]) {
+        for (const compression of ['zlib', 'identity', ['base64', 'zlib']]) {
+            const s = jd.stringify({ a }, { compression, compressArraySize: 0, chunks });
+            assert.ok(Array.isArray(JSON.parse(s).a._ArrayZipData_));
+            same(Array.from(jd.parse(s).a.data), Array.from(d));
+        }
+    }
+    same(JSON.parse(jd.stringify({ a }, { compression: 'zlib', compressArraySize: 0, chunks: [2, 3] })).a._ArrayChunks_, [2, 3, 4]);
+    const re = new Float64Array(24).map((_, p) => p), im = new Float64Array(24).map((_, p) => 2 * p);
+    const c = jd.parse(jd.stringify({ c: new jd.NDArray(re, [2, 3, 4], 'double', im) }, { compression: 'zlib', compressArraySize: 0, chunks: [2, 2] })).c;
+    same(Array.from(c.data), Array.from(re));
+    same(Array.from(c.imag), Array.from(im));
+    same(jd.autoChunks([1024, 1024], 4), [256, 256]);
+    same(jd.autoChunks([100, 100], 8), []);
+});
+
 (async () => {
     for (const f of pending) {
         await f();
